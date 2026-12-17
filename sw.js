@@ -1,10 +1,12 @@
 'use strict';
 
-const CACHE = 'physiq-force-v1';
+const CACHE = 'physiq-force-v2';
 const ASSETS = [
   './',
   './index.html',
   './app.js',
+  './lib/session.js',
+  './lib/progressor.js',
   './favicon.svg',
   './manifest.json'
 ];

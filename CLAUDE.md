@@ -39,7 +39,8 @@ git commit -m "short imperative title" -m "description when needed"
 | File | Role |
 |------|------|
 | `index.html` | DOM structure + all embedded CSS |
-| `app.js` | BLE logic, state, measurement flow, UI updates |
+| `app.js` | State, measurement flow, UI updates (BLE via `Progressor`) |
+| `lib/progressor.js` | Progressor over Web Bluetooth: connect, commands, raw samples, battery. UI-free global `Progressor` — **shared**: Escaleras copies it at build time from the hub (`physiq/force/lib/progressor.js`) |
 | `lib/session.js` | Shared IDB session helpers (`openSessionDB`, `readSession`, `writeSession`, `updateSession`, `clearSession`) |
 | `sw.js` | Service Worker (`physiq-force-v1`, network-first) |
 | `favicon.svg` | App icon |
@@ -54,7 +55,9 @@ Identical to other PhysiQ satellites:
 
 ## BLE Architecture
 
-Uses the Web Bluetooth API to connect to a **Progressor** device.
+Uses the Web Bluetooth API to connect to a **Progressor** device. All BLE code lives in `lib/progressor.js`; `app.js` only calls `Progressor.connect({ onSample, onBattery, onDisconnect, onDevicePicked })`, `Progressor.command(CMD.X)`, `Progressor.disconnect()` and `Progressor.isConnected()`. Tare is a software offset applied in `app.js` (`_tareOffset`); the module always delivers raw kg ≥ 0.
+
+**Shared module rules:** keep `lib/progressor.js` free of DOM/UI and of app state, and keep its public API stable — Escaleras depends on it. `deploy-to-hub.yml` copies it to `physiq/force/lib/`; if you rename or move it, update the workflow and tell Escaleras.
 
 | Constant | UUID |
 |----------|------|
