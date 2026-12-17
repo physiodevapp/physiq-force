@@ -1,24 +1,8 @@
 'use strict';
 
-// ── BLE constants ─────────────────────────────────────────────────────────────
-const PROGRESSOR_SERVICE = '7e4e1701-1ea6-40c9-9dcc-13d34ffead57';
-const DATA_CHAR          = '7e4e1702-1ea6-40c9-9dcc-13d34ffead57';
-const CTRL_CHAR          = '7e4e1703-1ea6-40c9-9dcc-13d34ffead57';
-
-const CMD = {
-  TARE:         100,
-  START_WEIGHT: 101,
-  STOP_WEIGHT:  102,
-  GET_VERSION:  107,
-  SLEEP:        110,
-  GET_BATTERY:  111,
-};
-
-const RES = {
-  CMD_RESPONSE:    0,
-  WEIGHT_MEAS:     1,
-  LOW_PWR_WARNING: 4,
-};
+// ── BLE ───────────────────────────────────────────────────────────────────────
+// Connection and raw samples live in lib/progressor.js (shared with Escaleras).
+const CMD = Progressor.CMD;
 
 // ── Detection constants ───────────────────────────────────────────────────────
 const CHART_WINDOW_MS = 10000;
@@ -26,9 +10,6 @@ const DEBOUNCE_MS     = 300;
 const MIN_DURATION_MS = 150;
 
 // ── BLE state ─────────────────────────────────────────────────────────────────
-let _device    = null;
-let _dataChar  = null;
-let _ctrlChar  = null;
 let _measuring = false;
 let _liveMode  = false;
 let _batteryPct = null;
@@ -132,7 +113,7 @@ window.addEventListener('popstate', async () => {
 
 // ── BLE support ───────────────────────────────────────────────────────────────
 function _checkBLESupport() {
-  _showScreen(navigator.bluetooth ? 'screen-menu' : 'screen-no-ble');
+  _showScreen(Progressor.supported() ? 'screen-menu' : 'screen-no-ble');
   _setBLEStatus('disconnected');
 }
 
@@ -142,26 +123,22 @@ async function bleConnect() {
   _updateBLEDialog();
   const dlg = document.getElementById('dialog-ble');
   try {
-    _device = await navigator.bluetooth.requestDevice({
-      filters: [{ namePrefix: 'Progressor' }],
-      optionalServices: [PROGRESSOR_SERVICE],
+    await Progressor.connect({
+      onSample: kg => {
+        _lastRawKg = kg;
+        _onSample(Math.max(0, _lastRawKg - _tareOffset));
+      },
+      onBattery: pct => {
+        _batteryPct = pct;
+        _renderBattery(_batteryPct);
+      },
+      onDisconnect: _onDisconnect,
+      // El selector nativo cierra el <dialog> — reabrirlo con el spinner
+      onDevicePicked: () => {
+        _updateBLEDialog();
+        if (!dlg.open) dlg.showModal();
+      },
     });
-    _device.addEventListener('gattserverdisconnected', _onDisconnect);
-
-    // El selector nativo cierra el <dialog> — reabrirlo con el spinner
-    _updateBLEDialog();
-    if (!dlg.open) dlg.showModal();
-
-    const server = await _device.gatt.connect();
-    const svc    = await server.getPrimaryService(PROGRESSOR_SERVICE);
-    _dataChar    = await svc.getCharacteristic(DATA_CHAR);
-    _ctrlChar    = await svc.getCharacteristic(CTRL_CHAR);
-
-    await _dataChar.startNotifications();
-    _dataChar.addEventListener('characteristicvaluechanged', _onData);
-
-    await _writeCmd(CMD.GET_VERSION);
-    await _writeCmd(CMD.START_WEIGHT);
 
     _setBLEStatus('connected');
     _updateBLEDialog();
@@ -176,12 +153,10 @@ async function bleConnect() {
 async function bleDisconnect() {
   if (_measuring) await _stopMeasurement();
   if (_liveMode)  await _stopLive();
-  await _writeCmd(CMD.SLEEP);
-  _device?.gatt?.disconnect();
+  await Progressor.disconnect();
 }
 
 function _onDisconnect() {
-  _device = null; _dataChar = null; _ctrlChar = null;
   _measuring     = false;
   _liveMode      = false;
   _lastRawKg     = 0;
@@ -197,27 +172,7 @@ function _onDisconnect() {
 }
 
 async function _writeCmd(cmd) {
-  if (!_ctrlChar) return;
-  await _ctrlChar.writeValue(new Uint8Array([cmd]));
-}
-
-// ── BLE data handler ──────────────────────────────────────────────────────────
-function _onData(e) {
-  const dv   = new DataView(e.target.value.buffer);
-  const type = dv.getUint8(0);
-
-  if (type === RES.WEIGHT_MEAS) {
-    const count = Math.floor((dv.byteLength - 2) / 8);
-    for (let i = 0; i < count; i++) {
-      _lastRawKg = Math.max(0, dv.getFloat32(2 + i * 8, true));
-      _onSample(Math.max(0, _lastRawKg - _tareOffset));
-    }
-  } else if (type === RES.CMD_RESPONSE) {
-    if (dv.byteLength >= 3 && dv.getUint8(1) === CMD.GET_BATTERY) {
-      _batteryPct = dv.getUint8(2);
-      _renderBattery(_batteryPct);
-    }
-  }
+  await Progressor.command(cmd);
 }
 
 // ── Sample dispatcher ─────────────────────────────────────────────────────────
@@ -1278,7 +1233,7 @@ function _bindUI() {
   document.getElementById('btn-ble').addEventListener('click', () => {
     _updateBLEDialog();
     document.getElementById('dialog-ble').showModal();
-    if (_device?.gatt?.connected) _writeCmd(CMD.GET_BATTERY);
+    if (Progressor.isConnected()) _writeCmd(CMD.GET_BATTERY);
   });
 
   // BLE dialog: scan
@@ -1286,7 +1241,7 @@ function _bindUI() {
     document.getElementById('dialog-ble').close();
     await bleConnect();
     _updateBLEDialog();
-    if (_device?.gatt?.connected) document.getElementById('dialog-ble').showModal();
+    if (Progressor.isConnected()) document.getElementById('dialog-ble').showModal();
   });
   // BLE dialog: tare
   document.getElementById('btn-tare').addEventListener('click', () => _doSoftTare());
@@ -1303,7 +1258,7 @@ function _bindUI() {
   // Menu cards
   document.querySelectorAll('.menu-card[data-test]').forEach(card => {
     card.addEventListener('click', () => {
-      if (!_device?.gatt?.connected) {
+      if (!Progressor.isConnected()) {
         _updateBLEDialog();
         document.getElementById('dialog-ble').showModal();
         return;
@@ -1364,11 +1319,11 @@ function _bindUI() {
 
   // Start buttons
   document.getElementById('btn-start-peak').addEventListener('click', () => {
-    if (!_device?.gatt?.connected) { _updateBLEDialog(); document.getElementById('dialog-ble').showModal(); return; }
+    if (!Progressor.isConnected()) { _updateBLEDialog(); document.getElementById('dialog-ble').showModal(); return; }
     _startTest();
   });
   document.getElementById('btn-start-rfd').addEventListener('click', async () => {
-    if (!_device?.gatt?.connected) { _updateBLEDialog(); document.getElementById('dialog-ble').showModal(); return; }
+    if (!Progressor.isConnected()) { _updateBLEDialog(); document.getElementById('dialog-ble').showModal(); return; }
     _showTestSection('rfd', 'measure');
     await _runRfdCountdown();
     _startTest();
@@ -1388,7 +1343,7 @@ function _bindUI() {
   });
   // btn-stop-rfd no longer exists (RFD auto-stops after 5 s)
   document.getElementById('btn-start-live').addEventListener('click', () => {
-    if (!_device?.gatt?.connected) {
+    if (!Progressor.isConnected()) {
       _updateBLEDialog();
       document.getElementById('dialog-ble').showModal();
       return;
@@ -1460,14 +1415,14 @@ function _bindUI() {
 
   // Results buttons
   document.getElementById('btn-peak-new-test').addEventListener('click', () => {
-    if (!_device?.gatt?.connected) { _updateBLEDialog(); document.getElementById('dialog-ble').showModal(); return; }
+    if (!Progressor.isConnected()) { _updateBLEDialog(); document.getElementById('dialog-ble').showModal(); return; }
     const titleEl = document.getElementById('peak-results-title');
     if (titleEl) titleEl.textContent = 'Resultados del test';
     _openTest('peak');
   });
   // RFD results — "Nueva medición" and "Medir" inside panel both restart
   const _rfdStartNew = async () => {
-    if (!_device?.gatt?.connected) { _updateBLEDialog(); document.getElementById('dialog-ble').showModal(); return; }
+    if (!Progressor.isConnected()) { _updateBLEDialog(); document.getElementById('dialog-ble').showModal(); return; }
     _showTestSection('rfd', 'measure');
     await _runRfdCountdown();
     _startTest();
@@ -1728,7 +1683,7 @@ function _setupSessionPanelDrag() {
 
 // ── Test routing ──────────────────────────────────────────────────────────────
 function _openTestOrConnect(test) {
-  if (!_device?.gatt?.connected) {
+  if (!Progressor.isConnected()) {
     _updateBLEDialog();
     document.getElementById('dialog-ble').showModal();
     return;

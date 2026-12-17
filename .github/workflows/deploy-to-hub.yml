@@ -28,7 +28,7 @@ jobs:
           mkdir -p physiq-hub/force/lib physiq-hub/force/icons
           cp index.html app.js sw.js manifest.json favicon.svg .nojekyll physiq-hub/force/
           [ -d icons ] && cp icons/*.png physiq-hub/force/icons/ || true
-          cp lib/session.js physiq-hub/force/lib/
+          cp lib/session.js lib/progressor.js physiq-hub/force/lib/
 
       - name: Commit and push
         working-directory: physiq-hub
