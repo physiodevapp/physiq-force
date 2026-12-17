@@ -42,7 +42,7 @@ git commit -m "short imperative title" -m "description when needed"
 | `app.js` | State, measurement flow, UI updates (BLE via `Progressor`) |
 | `lib/progressor.js` | Progressor over Web Bluetooth: connect, commands, raw samples, battery. UI-free global `Progressor` — **shared**: Escaleras copies it at build time from the hub (`physiq/force/lib/progressor.js`) |
 | `lib/session.js` | Shared IDB session helpers (`openSessionDB`, `readSession`, `writeSession`, `updateSession`, `clearSession`) |
-| `sw.js` | Service Worker (`physiq-force-v1`, network-first) |
+| `sw.js` | Service Worker (`physiq-force-v2`, network-first) |
 | `favicon.svg` | App icon |
 
 ## Design System
